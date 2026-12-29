@@ -163,7 +163,7 @@ index cb5b644..43fdba4 100644
 2.98.0
 
 
-From 94a271e7d5ff8b5aa721f1b2561f6fe8a963d316 Mon Sep 17 00:00:00 2001
+From 8cd095275eed1eb4cf260eae626b06031d39c374 Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 22:49:26 -0700
 Subject: [PATCH 2/2] ReplayGain 2.0 tagging on download (ffmpeg ebur128
@@ -180,8 +180,8 @@ BaseDownloadService right after WriteMetadataAsync.
  Dockerfile                                    |   5 +
  octo-fiesta.Tests/ReplayGainTaggerTests.cs    |  32 ++++
  .../Services/Common/BaseDownloadService.cs    |   1 +
- .../Services/Common/ReplayGainTagger.cs       | 140 ++++++++++++++++++
- 4 files changed, 178 insertions(+)
+ .../Services/Common/ReplayGainTagger.cs       | 143 ++++++++++++++++++
+ 4 files changed, 181 insertions(+)
  create mode 100644 octo-fiesta.Tests/ReplayGainTaggerTests.cs
  create mode 100644 octo-fiesta/Services/Common/ReplayGainTagger.cs
 
@@ -253,10 +253,10 @@ index 8d285ce..67b46fc 100644
              // so tag scanners don't report 0:00. Done last so it survives the metadata write.
 diff --git a/octo-fiesta/Services/Common/ReplayGainTagger.cs b/octo-fiesta/Services/Common/ReplayGainTagger.cs
 new file mode 100644
-index 0000000..31f863e
+index 0000000..08f17ca
 --- /dev/null
 +++ b/octo-fiesta/Services/Common/ReplayGainTagger.cs
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,143 @@
 +using System.Diagnostics;
 +using System.Text.RegularExpressions;
 +using Microsoft.Extensions.Logging;
@@ -386,9 +386,12 @@ index 0000000..31f863e
 +
 +    private static void WriteAppleFreeform(TagLib.Mpeg4.File mpeg4, string name, string value)
 +    {
-+        // ReplayGain convention for MP4: freeform atom ----:com.apple.iTunes:<name>
-+        // Mpeg4.File.Tag is an AppleTag itself (never null for a readable MP4).
-+        ((AppleTag)mpeg4.Tag).SetDashBox("com.apple.iTunes", name, value);
++        // ReplayGain convention for MP4: freeform atom ----:com.apple.iTunes:<name>.
++        // Mpeg4.File.Tag is a CombinedTag; the Apple tag is the one that carries dash boxes.
++        if (mpeg4.GetTag(TagLib.TagTypes.Apple, create: true) is AppleTag appleTag)
++        {
++            appleTag.SetDashBox("com.apple.iTunes", name, value);
++        }
 +    }
 +
 +    private static void SetId3Field(TagLib.Id3v2.Tag id3, string key, string value)
