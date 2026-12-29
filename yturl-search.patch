@@ -1,8 +1,8 @@
 From 4022a964759379a2fbc21cd8acb814da49604c9d Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 22:03:13 -0700
-Subject: [PATCH 1/9] Search a YouTube link or video id as a single resolvable
- song
+Subject: [PATCH 01/10] Search a YouTube link or video id as a single
+ resolvable song
 
 Catalog search never surfaces videos outside the YT Music catalog (MVs,
 covers on personal channels), but the player resolves any videoId and the
@@ -166,7 +166,7 @@ index cb5b644..43fdba4 100644
 From 8cd095275eed1eb4cf260eae626b06031d39c374 Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 22:49:26 -0700
-Subject: [PATCH 2/9] ReplayGain 2.0 tagging on download (ffmpeg ebur128
+Subject: [PATCH 02/10] ReplayGain 2.0 tagging on download (ffmpeg ebur128
  measure, TagLib write)
 
 ReplayGainTagger measures integrated loudness (ITU-R BS.1770 via ffmpeg
@@ -407,7 +407,7 @@ index 0000000..08f17ca
 From aa72b2831739ad276f3d9dc0df0dd1e65a7d939f Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 23:00:42 -0700
-Subject: [PATCH 3/9] Fix RG measurement parse: take the ebur128 summary, not
+Subject: [PATCH 03/10] Fix RG measurement parse: take the ebur128 summary, not
  live lines
 
 The ebur128 filter prints per-frame I:/Peak: lines before the final
@@ -486,7 +486,7 @@ index 08f17ca..7327e39 100644
 From cbdc8d2e9a4d7f3d30030331ef2e7b34f8308fb8 Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 23:23:21 -0700
-Subject: [PATCH 4/9] Emit replayGain in song responses from local file tags
+Subject: [PATCH 04/10] Emit replayGain in song responses from local file tags
 
 - search3 external songs resolve their mapping's LocalPath and read
   RG 2.0 tags via TagLib (Apple freeform / ID3v2 TXXX / Xiph)
@@ -682,7 +682,7 @@ index 3539172..157fcc0 100644
 From ac960eb0b784de28280f6d3dacd7c9fc0b6ddf06 Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 23:28:45 -0700
-Subject: [PATCH 5/9] debug: log external song count in RG enrichment
+Subject: [PATCH 05/10] debug: log external song count in RG enrichment
 
 ---
  octo-fiesta/Controllers/SubSonicController.cs | 1 +
@@ -707,7 +707,7 @@ index ea319e5..0005071 100644
 From f46ce250c580122ba62e385bf7c1a54c5595b2af Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 23:31:09 -0700
-Subject: [PATCH 6/9] debug: info-level
+Subject: [PATCH 06/10] debug: info-level
 
 ---
  octo-fiesta/Controllers/SubSonicController.cs | 2 +-
@@ -733,7 +733,7 @@ index 0005071..64af9c4 100644
 From 61efe9b09fc356b36899b7425a70ed1fe02ca668 Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 23:33:50 -0700
-Subject: [PATCH 7/9] debug: rg lookup logging
+Subject: [PATCH 07/10] debug: rg lookup logging
 
 ---
  octo-fiesta/Controllers/SubSonicController.cs | 1 +
@@ -758,7 +758,7 @@ index 64af9c4..6d1ccff 100644
 From 7f6892afcebc8622f563c993ef202c909f991408 Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 23:38:19 -0700
-Subject: [PATCH 8/9] debug: rg tag values
+Subject: [PATCH 08/10] debug: rg tag values
 
 ---
  octo-fiesta/Controllers/SubSonicController.cs | 1 +
@@ -783,7 +783,7 @@ index 6d1ccff..b62a8e1 100644
 From 68faf7442d03c1ab0a54c5ed0671f8a6efe11e36 Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 23:41:57 -0700
-Subject: [PATCH 9/9] Fix RG tag reading: use GetTag(TagTypes.Apple), not
+Subject: [PATCH 09/10] Fix RG tag reading: use GetTag(TagTypes.Apple), not
  file.Tag cast
 
 Mpeg4 files expose a CombinedTag via file.Tag; the AppleTag lives under
@@ -806,6 +806,43 @@ index 3b364aa..7352a1c 100644
              double? gain = null, peak = null;
              if (apple != null)
              {
+-- 
+2.98.0
+
+
+From 387f9a7fdefd897fffac9b675c4b3f460b94401d Mon Sep 17 00:00:00 2001
+From: Missael Gastelum <missaga@proton.me>
+Date: Mon, 28 Dec 2026 23:54:55 -0700
+Subject: [PATCH 10/10] Remove temporary RG debug logging
+
+---
+ octo-fiesta/Controllers/SubSonicController.cs | 5 +----
+ 1 file changed, 1 insertion(+), 4 deletions(-)
+
+diff --git a/octo-fiesta/Controllers/SubSonicController.cs b/octo-fiesta/Controllers/SubSonicController.cs
+index b62a8e1..1bead17 100644
+--- a/octo-fiesta/Controllers/SubSonicController.cs
++++ b/octo-fiesta/Controllers/SubSonicController.cs
+@@ -182,18 +182,15 @@ public partial class SubsonicController : ControllerBase
+         var subsonicResult = await subsonicTask;
+         var externalResult = await externalTask;
+ 
+-        _logger.LogInformation("RG enrichment: {Count} external songs", externalResult.Songs.Count);
+-        // Songs already downloaded carry ReplayGain 2.0 tags; surface them so clients
++                // Songs already downloaded carry ReplayGain 2.0 tags; surface them so clients
+         // (Feishin et al.) can normalize playback without re-fetching the file.
+         foreach (var song in externalResult.Songs)
+         {
+             var localPath = await _localLibraryService.GetLocalPathForExternalSongAsync(
+                 song.ExternalProvider ?? "", song.ExternalId ?? "");
+-            _logger.LogInformation("RG lookup: {P}:{I} -> {Path}", song.ExternalProvider, song.ExternalId, localPath ?? "MISS");
+             if (localPath == null) continue;
+             song.LocalPath = localPath;
+             var (gain, peak) = ReplayGainTagger.ReadTags(localPath);
+-            _logger.LogInformation("RG tags for {Id}: gain={G} peak={P}", song.ExternalId, gain, peak);
+             if (gain.HasValue) song.ReplayGainTrackGain = gain;
+             if (peak.HasValue) song.ReplayGainTrackPeak = peak;
+         }
 -- 
 2.98.0
 
