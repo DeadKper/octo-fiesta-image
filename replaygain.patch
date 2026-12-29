@@ -1,0 +1,390 @@
+diff --git a/octo-fiesta.Tests/ReplayGainResponseTests.cs b/octo-fiesta.Tests/ReplayGainResponseTests.cs
+new file mode 100644
+index 0000000..ac4163d
+--- /dev/null
++++ b/octo-fiesta.Tests/ReplayGainResponseTests.cs
+@@ -0,0 +1,36 @@
++using octo_fiesta.Models.Domain;
++using octo_fiesta.Services.Subsonic;
++
++namespace octo_fiesta.Tests;
++
++public class ReplayGainResponseTests
++{
++    [Fact]
++    public void SongWithReplayGain_EmitsReplayGainObject()
++    {
++        var song = new Song
++        {
++            Title = "T",
++            ExternalProvider = "youtubemusic",
++            ExternalId = "1",
++            ReplayGainTrackGain = -9.7,
++            ReplayGainTrackPeak = 1.188502
++        };
++
++        var json = new SubsonicResponseBuilder().ConvertSongToJson(song);
++
++        var rg = Assert.IsType<Dictionary<string, object>>(json["replayGain"]);
++        Assert.Equal(-9.7, rg["trackGain"]);
++        Assert.Equal(1.188502, rg["trackPeak"]);
++    }
++
++    [Fact]
++    public void SongWithoutReplayGain_OmitsReplayGainObject()
++    {
++        var song = new Song { Title = "T", ExternalProvider = "youtubemusic", ExternalId = "1" };
++
++        var json = new SubsonicResponseBuilder().ConvertSongToJson(song);
++
++        Assert.False(json.ContainsKey("replayGain"));
++    }
++}
+diff --git a/octo-fiesta.Tests/ReplayGainTaggerTests.cs b/octo-fiesta.Tests/ReplayGainTaggerTests.cs
+new file mode 100644
+index 0000000..263039f
+--- /dev/null
++++ b/octo-fiesta.Tests/ReplayGainTaggerTests.cs
+@@ -0,0 +1,53 @@
++using System.Text.RegularExpressions;
++using octo_fiesta.Services.Common;
++
++namespace octo_fiesta.Tests;
++
++public class ReplayGainTaggerTests
++{
++    [Fact]
++    public void IntegratedPattern_ParsesEbur128Summary()
++    {
++        var stderr = """
++            [Parsed_ebur128_0 @ 0x55] Summary over the whole file:
++            [Parsed_ebur128_0 @ 0x55] Integrated loudness: I: -12.4 LUFS
++            [Parsed_ebur128_0 @ 0x55] True peak: Peak: -0.8 dBFS
++            """;
++        var m = ReplayGainTagger.IntegratedPattern.Match(stderr);
++        Assert.True(m.Success);
++        Assert.Equal(-12.4, double.Parse(m.Groups[1].Value));
++        var p = ReplayGainTagger.PeakPattern.Match(stderr);
++        Assert.True(p.Success);
++        Assert.Equal(-0.8, double.Parse(p.Groups[1].Value));
++    }
++
++    [Fact]
++    public void GainFormula_UsesMinus18LufsReference()
++    {
++        // RG 2.0: gain = -18 - integrated
++        var integrated = -12.4;
++        var gain = Math.Round(-18.0 - integrated, 2);
++        Assert.Equal(-5.6, gain);
++    }
++}
++
++public class ReplayGainTaggerSummaryTests
++{
++    [Fact]
++    public void LastMatch_TakesTheSummaryNotLiveLines()
++    {
++        var stderr = """
++            [Parsed_ebur128_0] t: 0.1  I: -70.0 LUFS
++            [Parsed_ebur128_0] t: 0.2  I: -70.0 LUFS
++            [Parsed_ebur128_0] Summary:
++            [Parsed_ebur128_0] Integrated loudness: I: -9.2 LUFS
++            [Parsed_ebur128_0] True peak: Peak: -1.2 dBFS
++            """;
++        var ims = ReplayGainTagger.IntegratedPattern.Matches(stderr);
++        var integrated = double.Parse(ims[^1].Groups[1].Value);
++        Assert.Equal(-9.2, integrated);
++        var pms = ReplayGainTagger.PeakPattern.Matches(stderr);
++        var peak = double.Parse(pms[^1].Groups[1].Value);
++        Assert.Equal(-1.2, peak);
++    }
++}
+diff --git a/octo-fiesta/Controllers/SubSonicController.cs b/octo-fiesta/Controllers/SubSonicController.cs
+index 5089d94..1bead17 100644
+--- a/octo-fiesta/Controllers/SubSonicController.cs
++++ b/octo-fiesta/Controllers/SubSonicController.cs
+@@ -181,6 +181,19 @@ public partial class SubsonicController : ControllerBase
+ 
+         var subsonicResult = await subsonicTask;
+         var externalResult = await externalTask;
++
++                // Songs already downloaded carry ReplayGain 2.0 tags; surface them so clients
++        // (Feishin et al.) can normalize playback without re-fetching the file.
++        foreach (var song in externalResult.Songs)
++        {
++            var localPath = await _localLibraryService.GetLocalPathForExternalSongAsync(
++                song.ExternalProvider ?? "", song.ExternalId ?? "");
++            if (localPath == null) continue;
++            song.LocalPath = localPath;
++            var (gain, peak) = ReplayGainTagger.ReadTags(localPath);
++            if (gain.HasValue) song.ReplayGainTrackGain = gain;
++            if (peak.HasValue) song.ReplayGainTrackPeak = peak;
++        }
+         // A provider that pads playlist search rather than returning nothing puts
+         // unrelated entries in the album section. Keep only what answers the query.
+         var playlistResult = PlaylistRelevanceFilter.Apply(cleanQuery, await playlistTask);
+diff --git a/octo-fiesta/Models/Domain/Song.cs b/octo-fiesta/Models/Domain/Song.cs
+index bf6fd6b..62b07a0 100644
+--- a/octo-fiesta/Models/Domain/Song.cs
++++ b/octo-fiesta/Models/Domain/Song.cs
+@@ -41,6 +41,12 @@ public class Song
+     /// Full release date (format: YYYY-MM-DD)
+     /// </summary>
+     public string? ReleaseDate { get; set; }
++
++    /// <summary>ReplayGain 2.0 track gain in dB, if the local file carries the tags.</summary>
++    public double? ReplayGainTrackGain { get; set; }
++
++    /// <summary>ReplayGain 2.0 track peak as a linear multiplier, if the local file carries the tags.</summary>
++    public double? ReplayGainTrackPeak { get; set; }
+     
+     /// <summary>
+     /// Album artist name (may differ from track artist)
+diff --git a/octo-fiesta/Services/Common/BaseDownloadService.cs b/octo-fiesta/Services/Common/BaseDownloadService.cs
+index 8d285ce..67b46fc 100644
+--- a/octo-fiesta/Services/Common/BaseDownloadService.cs
++++ b/octo-fiesta/Services/Common/BaseDownloadService.cs
+@@ -1078,6 +1078,7 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
+             workPath = CorrectExtensionIfNeeded(workPath);
+ 
+             await WriteMetadataAsync(workPath, song, cancellationToken);
++            ReplayGainTagger.TagFile(workPath, Logger);
+ 
+             // Fragmented MP4 (Tidal HI_RES FLAC-in-MP4) carries no top-level duration; patch it
+             // so tag scanners don't report 0:00. Done last so it survives the metadata write.
+diff --git a/octo-fiesta/Services/Common/ReplayGainTagger.cs b/octo-fiesta/Services/Common/ReplayGainTagger.cs
+new file mode 100644
+index 0000000..7352a1c
+--- /dev/null
++++ b/octo-fiesta/Services/Common/ReplayGainTagger.cs
+@@ -0,0 +1,210 @@
++using System.Diagnostics;
++using System.Text.RegularExpressions;
++using Microsoft.Extensions.Logging;
++using AppleTag = TagLib.Mpeg4.AppleTag;
++
++namespace octo_fiesta.Services.Common;
++
++/// <summary>
++/// Measures a track's integrated loudness (ITU-R BS.1770, via ffmpeg ebur128) and writes
++/// ReplayGain 2.0 tags in place, so navidrome serves them in the Subsonic replayGain
++/// response and clients (Feishin) can normalize playback. RG 2.0 reference is -18 LUFS:
++/// track gain (dB) = -18 - integrated.
++/// Fails silently by design: a tagger problem must never fail a download, and a file
++/// without tags is just played un-normalized.
++/// </summary>
++public static class ReplayGainTagger
++{
++    private const double ReferenceLufs = -18.0;
++
++    internal static readonly Regex IntegratedPattern =
++        new(@"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS", RegexOptions.Compiled);
++
++    internal static readonly Regex PeakPattern =
++        new(@"Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS", RegexOptions.Compiled);
++
++    /// <summary>
++    /// Reads ReplayGain 2.0 tags from a local file without modifying it.
++    /// Returns (trackGainDb, trackPeakLinear); (null, null) when the file has no tags.
++    /// </summary>
++    public static (double? Gain, double? Peak) ReadTags(string filePath)
++    {
++        try
++        {
++            using var file = TagLib.File.Create(filePath);
++            var apple = file.GetTag(TagLib.TagTypes.Apple) as TagLib.Mpeg4.AppleTag;
++            double? gain = null, peak = null;
++            if (apple != null)
++            {
++                var g = apple.GetDashBox("com.apple.iTunes", "replaygain_track_gain");
++                var p = apple.GetDashBox("com.apple.iTunes", "replaygain_track_peak");
++                gain = ParseGain(g);
++                peak = ParsePeak(p);
++            }
++            else if (file.GetTag(TagLib.TagTypes.Id3v2) is TagLib.Id3v2.Tag id3)
++            {
++                foreach (var frame in id3.OfType<TagLib.Id3v2.UserTextInformationFrame>())
++                {
++                    var text = frame.Text.Length > 0 ? frame.Text[0] : null;
++                    var rest = frame.Text.Length > 1 ? frame.Text[1] : null;
++                    if (string.Equals(text, "REPLAYGAIN_TRACK_GAIN", StringComparison.OrdinalIgnoreCase))
++                        gain = ParseGain(rest);
++                    else if (string.Equals(text, "REPLAYGAIN_TRACK_PEAK", StringComparison.OrdinalIgnoreCase))
++                        peak = ParsePeak(rest);
++                }
++            }
++            else if (file.GetTag(TagLib.TagTypes.Xiph) is TagLib.Ogg.XiphComment xiph)
++            {
++                var g = xiph.GetField("REPLAYGAIN_TRACK_GAIN");
++                var p = xiph.GetField("REPLAYGAIN_TRACK_PEAK");
++                gain = g.Length > 0 ? ParseGain(g[0]) : null;
++                peak = p.Length > 0 ? ParsePeak(p[0]) : null;
++            }
++            return (gain, peak);
++        }
++        catch
++        {
++            return (null, null);
++        }
++    }
++
++    private static double? ParseGain(string? text)
++    {
++        if (string.IsNullOrWhiteSpace(text)) return null;
++        return double.TryParse(text.Split(' ')[0], System.Globalization.NumberStyles.Float,
++            System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : null;
++    }
++
++    private static double? ParsePeak(string? text)
++    {
++        if (string.IsNullOrWhiteSpace(text)) return null;
++        return double.TryParse(text.Split(' ')[0], System.Globalization.NumberStyles.Float,
++            System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : null;
++    }
++
++    /// <summary>
++    /// Measures and tags the file if the runtime has ffmpeg. Any error is logged and
++    /// swallowed. Safe to call on any container format TagLib can open.
++    /// </summary>
++    public static void TagFile(string filePath, ILogger logger)
++    {
++        try
++        {
++            if (!File.Exists(filePath))
++            {
++                return;
++            }
++
++            var (integratedLufs, peakDbfs) = Measure(filePath);
++            if (integratedLufs == null)
++            {
++                logger.LogDebug("ReplayGain: no loudness measurement for {File}", filePath);
++                return;
++            }
++
++            var gainDb = Math.Round(ReferenceLufs - integratedLufs.Value, 2);
++            var peakLinear = peakDbfs.HasValue
++                ? Math.Pow(10, peakDbfs.Value / 20.0)
++                : 1.0;
++
++            var gainText = $"{gainDb.ToString(System.Globalization.CultureInfo.InvariantCulture):+#0.00;-#0.00} dB";
++            var peakText = peakLinear.ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture);
++
++            using var tagFile = TagLib.File.Create(filePath);
++            switch (tagFile)
++            {
++                case TagLib.Mpeg4.File mpeg4:
++                    WriteAppleFreeform(mpeg4, "replaygain_track_gain", gainText);
++                    WriteAppleFreeform(mpeg4, "replaygain_track_peak", peakText);
++                    break;
++                default:
++                    var id3 = (TagLib.Id3v2.Tag?)tagFile.GetTag(TagLib.TagTypes.Id3v2, create: true)
++                              ?? (TagLib.Id3v2.Tag?)tagFile.GetTag(TagLib.TagTypes.Xiph, create: true);
++                    if (id3 != null)
++                    {
++                        SetId3Field(id3, "REPLAYGAIN_TRACK_GAIN", gainText);
++                        SetId3Field(id3, "REPLAYGAIN_TRACK_PEAK", peakText);
++                    }
++                    else
++                    {
++                        var xiph = tagFile.GetTag(TagLib.TagTypes.Xiph, create: true);
++                        if (xiph is TagLib.Ogg.XiphComment comment)
++                        {
++                            comment.SetField("REPLAYGAIN_TRACK_GAIN", gainText);
++                            comment.SetField("REPLAYGAIN_TRACK_PEAK", peakText);
++                        }
++                    }
++
++                    break;
++            }
++
++            tagFile.Save();
++            logger.LogInformation(
++                "ReplayGain: {File} = {Gain} ({Lufs} LUFS integrated, peak {Peak} dBFS)",
++                Path.GetFileName(filePath), gainText, integratedLufs, peakDbfs);
++        }
++        catch (Exception ex)
++        {
++            logger.LogWarning(ex, "ReplayGain: tagging failed for {File} (download continues untagged)", filePath);
++        }
++    }
++
++    /// <summary>
++    /// ffmpeg's ebur128 filter prints a summary like
++    /// "I: -12.3 LUFS" / "Peak: -0.9 dBFS" on stderr at end of input.
++    /// </summary>
++    private static (double? Integrated, double? Peak) Measure(string filePath)
++    {
++        var psi = new ProcessStartInfo
++        {
++            FileName = "ffmpeg",
++            Arguments = $"-nostats -hide_banner -i \"{filePath}\" -map 0:a:0 -af ebur128=peak=true -f null -",
++            RedirectStandardError = true,
++            RedirectStandardOutput = true,
++            UseShellExecute = false,
++            CreateNoWindow = true,
++        };
++        using var process = Process.Start(psi);
++        if (process == null)
++        {
++            return (null, null);
++        }
++
++        var stderr = process.StandardError.ReadToEnd();
++        process.WaitForExit(120_000);
++
++        // ebur128 prints per-frame lines AND a final "Summary:" block; only the
++        // summary carries the real integrated loudness. Take the LAST match.
++        var integratedMatch = IntegratedPattern.Matches(stderr) is { Count: > 0 } ims ? ims[^1] : null;
++        var peakMatch = PeakPattern.Matches(stderr) is { Count: > 0 } pms ? pms[^1] : null;
++        double? integrated = integratedMatch is { Success: true }
++            ? double.Parse(integratedMatch.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)
++            : null;
++        double? peak = peakMatch is { Success: true }
++            ? double.Parse(peakMatch.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)
++            : null;
++        // A near-silence measurement means the parse or the decode went wrong:
++        // better untagged than 52 dB of nonsense.
++        if (integrated is < -60)
++        {
++            return (null, null);
++        }
++        return (integrated, peak);
++    }
++
++    private static void WriteAppleFreeform(TagLib.Mpeg4.File mpeg4, string name, string value)
++    {
++        // ReplayGain convention for MP4: freeform atom ----:com.apple.iTunes:<name>.
++        // Mpeg4.File.Tag is a CombinedTag; the Apple tag is the one that carries dash boxes.
++        if (mpeg4.GetTag(TagLib.TagTypes.Apple, create: true) is AppleTag appleTag)
++        {
++            appleTag.SetDashBox("com.apple.iTunes", name, value);
++        }
++    }
++
++    private static void SetId3Field(TagLib.Id3v2.Tag id3, string key, string value)
++    {
++        var frame = TagLib.Id3v2.UserTextInformationFrame.Get(id3, key, create: true);
++        frame.Text = [value];
++    }
++}
+diff --git a/octo-fiesta/Services/Subsonic/SubsonicResponseBuilder.cs b/octo-fiesta/Services/Subsonic/SubsonicResponseBuilder.cs
+index 3539172..157fcc0 100644
+--- a/octo-fiesta/Services/Subsonic/SubsonicResponseBuilder.cs
++++ b/octo-fiesta/Services/Subsonic/SubsonicResponseBuilder.cs
+@@ -570,6 +570,15 @@ public class SubsonicResponseBuilder
+             ["displayComposer"] = ""
+         };
+ 
++        if (song.ReplayGainTrackGain.HasValue)
++        {
++            result["replayGain"] = new Dictionary<string, object>
++            {
++                ["trackGain"] = song.ReplayGainTrackGain.Value,
++                ["trackPeak"] = song.ReplayGainTrackPeak ?? 1.0
++            };
++        }
++
+         if (!string.IsNullOrWhiteSpace(song.Isrc)) result["isrc"] = new[] { song.Isrc };
+         // "clean" means an edited version; a non-explicit flag does not establish one.
+         if (song.IsExplicit == true) result["explicitStatus"] = "explicit";

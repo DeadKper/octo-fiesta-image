@@ -6,37 +6,58 @@ on:
   workflow_dispatch: {}
 
 env:
-  IMAGE: ghcr.io/deadkper/octo-fiesta-yturl
   UPSTREAM_REPO: https://github.com/V1ck3s/octo-fiesta.git
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - image: ghcr.io/deadkper/octo-fiesta-yturl
+            patches: yturl-search.patch replaygain.patch
+            version_prefix: yturl
+            needs_ffmpeg: true
+          - image: ghcr.io/deadkper/octo-fiesta-dz
+            patches: replaygain.patch
+            version_prefix: rg
+            needs_ffmpeg: true
     permissions:
       contents: read
       packages: write
     steps:
-      - name: Patch file
+      - name: Patch files
         uses: actions/checkout@v4
 
-      - name: Clone upstream and apply the patch
+      - name: Clone upstream and apply patches
         id: apply
         run: |
           git clone --depth 1 "$UPSTREAM_REPO" src
           cd src
-          if git apply --check ../yturl-search.patch; then
-            git apply ../yturl-search.patch
-            echo "UPSTREAM_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Patch no longer applies to upstream HEAD ($(git rev-parse --short HEAD)). Upstream touched the patched code — rebase yturl-search.patch or drop the automation if the feature landed upstream."
-            exit 1
-          fi
+          for p in ${{ matrix.patches }}; do
+            if git apply --check ../"$p"; then
+              git apply ../"$p"
+            else
+              echo "::error::Patch $p no longer applies to upstream HEAD ($(git rev-parse --short HEAD)). Rebase it or drop the automation if the feature landed upstream."
+              exit 1
+            fi
+          done
+          echo "UPSTREAM_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Test (full suite must pass before publishing)
         run: |
           cd src
           dotnet test octo-fiesta.Tests/octo-fiesta.Tests.csproj -c Release 2>&1 | tee test.log
           grep -q "Failed:     0" test.log || { echo "::error::Test suite not green"; exit 1; }
+
+      - name: Ensure ffmpeg present (ReplayGain measurement shells out to it)
+        if: ${{ matrix.needs_ffmpeg }}
+        run: |
+          cd src
+          if ! grep -qiE "ffmpeg" Dockerfile; then
+            echo "::error::Runtime image has no ffmpeg — ReplayGainTagger needs it at download time. Add an apt layer to the Dockerfile or disable needs_ffmpeg."
+            exit 1
+          fi
 
       - name: Docker login (ghcr)
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -45,21 +66,21 @@ jobs:
         run: |
           cd src
           TAG="$(date +%Y%m%d)"
-          VERSION="0.12.0-yturl.${TAG}"
+          VERSION="0.12.0-${{ matrix.version_prefix }}.${TAG}"
           docker build --build-arg VERSION="$VERSION" \
-            -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
-          docker push "$IMAGE:$TAG"
-          docker push "$IMAGE:latest"
+            -t "${{ matrix.image }}:$TAG" -t "${{ matrix.image }}:latest" .
+          docker push "${{ matrix.image }}:$TAG"
+          docker push "${{ matrix.image }}:latest"
           # record the digest so compose can pin it exactly
-          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$TAG" | cut -d@ -f2)
-          echo "digest: $DIGEST"
-          echo "$DIGEST" > digest.txt
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${{ matrix.image }}:$TAG" | cut -d@ -f2)
+          echo "${{ matrix.image }} $TAG digest: $DIGEST"
+          echo "$DIGEST" > digest-${{ matrix.version_prefix }}.txt
 
       - name: Commit digest record
         run: |
-          git config user.name "yturl-bot"
+          git config user.name "octo-fiesta-bot"
           git config user.email "missaga@proton.me"
-          git add digest.txt 2>/dev/null || true
+          git add digest-*.txt 2>/dev/null || true
           git diff --quiet && git diff --staged --quiet && echo "no digest change" && exit 0
           git commit -m "digest for build $(date +%Y%m%d)" || exit 0
           git pull --rebase || true
