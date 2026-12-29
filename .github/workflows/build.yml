@@ -15,11 +15,11 @@ jobs:
       matrix:
         include:
           - image: ghcr.io/deadkper/octo-fiesta-yturl
-            patches: yturl-search.patch replaygain.patch
+            patches: yturl-search.patch replaygain.patch dockerfile-ffmpeg.patch
             version_prefix: yturl
             needs_ffmpeg: true
           - image: ghcr.io/deadkper/octo-fiesta-dz
-            patches: replaygain.patch
+            patches: replaygain.patch dockerfile-ffmpeg.patch
             version_prefix: rg
             needs_ffmpeg: true
     permissions:
