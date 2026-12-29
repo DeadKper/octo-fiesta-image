@@ -1,7 +1,7 @@
 From 4022a964759379a2fbc21cd8acb814da49604c9d Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 22:03:13 -0700
-Subject: [PATCH 1/4] Search a YouTube link or video id as a single resolvable
+Subject: [PATCH 1/5] Search a YouTube link or video id as a single resolvable
  song
 
 Catalog search never surfaces videos outside the YT Music catalog (MVs,
@@ -166,7 +166,7 @@ index cb5b644..43fdba4 100644
 From 8cd095275eed1eb4cf260eae626b06031d39c374 Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 22:49:26 -0700
-Subject: [PATCH 2/4] ReplayGain 2.0 tagging on download (ffmpeg ebur128
+Subject: [PATCH 2/5] ReplayGain 2.0 tagging on download (ffmpeg ebur128
  measure, TagLib write)
 
 ReplayGainTagger measures integrated loudness (ITU-R BS.1770 via ffmpeg
@@ -407,7 +407,7 @@ index 0000000..08f17ca
 From aa72b2831739ad276f3d9dc0df0dd1e65a7d939f Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 23:00:42 -0700
-Subject: [PATCH 3/4] Fix RG measurement parse: take the ebur128 summary, not
+Subject: [PATCH 3/5] Fix RG measurement parse: take the ebur128 summary, not
  live lines
 
 The ebur128 filter prints per-frame I:/Peak: lines before the final
@@ -486,7 +486,7 @@ index 08f17ca..7327e39 100644
 From cbdc8d2e9a4d7f3d30030331ef2e7b34f8308fb8 Mon Sep 17 00:00:00 2001
 From: Missael Gastelum <missaga@proton.me>
 Date: Mon, 28 Dec 2026 23:23:21 -0700
-Subject: [PATCH 4/4] Emit replayGain in song responses from local file tags
+Subject: [PATCH 4/5] Emit replayGain in song responses from local file tags
 
 - search3 external songs resolve their mapping's LocalPath and read
   RG 2.0 tags via TagLib (Apple freeform / ID3v2 TXXX / Xiph)
@@ -675,6 +675,31 @@ index 3539172..157fcc0 100644
          if (!string.IsNullOrWhiteSpace(song.Isrc)) result["isrc"] = new[] { song.Isrc };
          // "clean" means an edited version; a non-explicit flag does not establish one.
          if (song.IsExplicit == true) result["explicitStatus"] = "explicit";
+-- 
+2.98.0
+
+
+From ac960eb0b784de28280f6d3dacd7c9fc0b6ddf06 Mon Sep 17 00:00:00 2001
+From: Missael Gastelum <missaga@proton.me>
+Date: Mon, 28 Dec 2026 23:28:45 -0700
+Subject: [PATCH 5/5] debug: log external song count in RG enrichment
+
+---
+ octo-fiesta/Controllers/SubSonicController.cs | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/octo-fiesta/Controllers/SubSonicController.cs b/octo-fiesta/Controllers/SubSonicController.cs
+index ea319e5..0005071 100644
+--- a/octo-fiesta/Controllers/SubSonicController.cs
++++ b/octo-fiesta/Controllers/SubSonicController.cs
+@@ -182,6 +182,7 @@ public partial class SubsonicController : ControllerBase
+         var subsonicResult = await subsonicTask;
+         var externalResult = await externalTask;
+ 
++        _logger.LogDebug("RG enrichment: {Count} external songs", externalResult.Songs.Count);
+         // Songs already downloaded carry ReplayGain 2.0 tags; surface them so clients
+         // (Feishin et al.) can normalize playback without re-fetching the file.
+         foreach (var song in externalResult.Songs)
 -- 
 2.98.0
 
