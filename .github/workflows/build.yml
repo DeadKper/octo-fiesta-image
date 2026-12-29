@@ -1,0 +1,66 @@
+name: build-patched-image
+
+on:
+  schedule:
+    - cron: "0 14 * * *" # daily 14:00 UTC — upstream usually pushes during EU day
+  workflow_dispatch: {}
+
+env:
+  IMAGE: ghcr.io/deadkper/octo-fiesta-yturl
+  UPSTREAM_REPO: https://github.com/V1ck3s/octo-fiesta.git
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Patch file
+        uses: actions/checkout@v4
+
+      - name: Clone upstream and apply the patch
+        id: apply
+        run: |
+          git clone --depth 1 "$UPSTREAM_REPO" src
+          cd src
+          if git apply --check ../yturl-search.patch; then
+            git apply ../yturl-search.patch
+            echo "UPSTREAM_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Patch no longer applies to upstream HEAD ($(git rev-parse --short HEAD)). Upstream touched the patched code — rebase yturl-search.patch or drop the automation if the feature landed upstream."
+            exit 1
+          fi
+
+      - name: Test (full suite must pass before publishing)
+        run: |
+          cd src
+          dotnet test octo-fiesta.Tests/octo-fiesta.Tests.csproj -c Release 2>&1 | tee test.log
+          grep -q "Failed:     0" test.log || { echo "::error::Test suite not green"; exit 1; }
+
+      - name: Docker login (ghcr)
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push
+        run: |
+          cd src
+          TAG="$(date +%Y%m%d)"
+          VERSION="0.12.0-yturl.${TAG}"
+          docker build --build-arg VERSION="$VERSION" \
+            -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:latest"
+          # record the digest so compose can pin it exactly
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$TAG" | cut -d@ -f2)
+          echo "digest: $DIGEST"
+          echo "$DIGEST" > digest.txt
+
+      - name: Commit digest record
+        run: |
+          git config user.name "yturl-bot"
+          git config user.email "missaga@proton.me"
+          git add digest.txt 2>/dev/null || true
+          git diff --quiet && git diff --staged --quiet && echo "no digest change" && exit 0
+          git commit -m "digest for build $(date +%Y%m%d)" || exit 0
+          git pull --rebase || true
+          git push

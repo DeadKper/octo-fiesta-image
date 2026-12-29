@@ -1,0 +1,163 @@
+From 4022a964759379a2fbc21cd8acb814da49604c9d Mon Sep 17 00:00:00 2001
+From: Missael Gastelum <missaga@proton.me>
+Date: Mon, 28 Dec 2026 22:03:13 -0700
+Subject: [PATCH] Search a YouTube link or video id as a single resolvable song
+
+Catalog search never surfaces videos outside the YT Music catalog (MVs,
+covers on personal channels), but the player resolves any videoId and the
+download path already plays them. When the search query is a bare video
+id or a YouTube link (watch?v=, youtu.be/, shorts), resolve it with
+NextAsync and return that one song; an unresolvable id falls back to the
+normal catalog search, so an 11-char false positive never yields an
+empty result.
+---
+ .../YouTubeMusicProviderTests.cs              | 56 +++++++++++++++++++
+ .../YouTubeMusicMetadataService.cs            | 53 +++++++++++++++++-
+ 2 files changed, 108 insertions(+), 1 deletion(-)
+
+diff --git a/octo-fiesta.Tests/YouTubeMusicProviderTests.cs b/octo-fiesta.Tests/YouTubeMusicProviderTests.cs
+index 90901e2..5d09376 100644
+--- a/octo-fiesta.Tests/YouTubeMusicProviderTests.cs
++++ b/octo-fiesta.Tests/YouTubeMusicProviderTests.cs
+@@ -6,6 +6,7 @@ using octo_fiesta.Models.Domain;
+ using octo_fiesta.Models.Settings;
+ using octo_fiesta.Models.Subsonic;
+ using octo_fiesta.Services.Subsonic;
++using System.Text.RegularExpressions;
+ using octo_fiesta.Services.YouTubeMusic;
+ 
+ namespace octo_fiesta.Tests;
+@@ -305,4 +306,59 @@ public class YouTubeMusicProviderTests
+     public void PlaylistCurator_NamesTheService()
+         => Assert.Equal("🎵 YouTube Music Ilan",
+             PlaylistCurator.ArtistName(new ExternalPlaylist { Provider = "youtubemusic", CuratorName = "Ilan" }));
++
++    [Theory]
++    [InlineData("8nI1CDsNZI0")]
++    [InlineData("https://youtu.be/8nI1CDsNZI0")]
++    [InlineData("https://www.youtube.com/watch?v=8nI1CDsNZI0")]
++    [InlineData("https%3A%2F%2Fyoutu.be%2F8nI1CDsNZI0")]
++    [InlineData("https://www.youtube.com/shorts/8nI1CDsNZI0")]
++    public void IsVideoLinkOrId_DetectsVideoQueries(string query)
++        => Assert.True(YouTubeMusicMetadataService.IsVideoLinkOrId(query));
++
++    [Theory]
++    [InlineData("roki mori calliope")]
++    [InlineData("Feed the Machine")]
++    [InlineData("short")]
++    [InlineData("nowplaying1234")]
++    public void IsVideoLinkOrId_RejectsNormalQueries(string query)
++        => Assert.False(YouTubeMusicMetadataService.IsVideoLinkOrId(query));
++
++    [Fact]
++    public async Task SearchSongs_WithVideoId_ResolvesTheVideoAsOneSong()
++    {
++        var handler = new TidalStubHandler().Respond("/youtubei/v1/next", NextPage);
++
++        var songs = await Metadata(handler).SearchSongsAsync("fa5IWHDbftI", 20);
++
++        var song = Assert.Single(songs);
++        Assert.Equal("fa5IWHDbftI", song.ExternalId);
++        Assert.Equal("One More Time", song.Title);
++        // The ext-youtubemusic-song-<id> shape is SubsonicResponseBuilder's job;
++        // here the metadata layer only has to carry the raw external id.
++        Assert.Contains("\"videoId\":\"fa5IWHDbftI\"", handler.Bodies.Single());
++    }
++
++    [Fact]
++    public async Task SearchSongs_WithUnresolvableId_FallsBackToCatalogSearch()
++    {
++        var handler = new TidalStubHandler().Respond("/youtubei/v1/search", ByBody(
++            ("EgWKAQIIAWoKEAoQCRADEAQQBQ", Fill("""{"contents":[@song]}""",
++                ("song", SearchSong("fa5IWHDbftI", "One More Time"))))));
++
++        var songs = await Metadata(handler).SearchSongsAsync("nomatch_x1", 20);
++
++        Assert.Equal("fa5IWHDbftI", Assert.Single(songs).ExternalId);
++    }
++
++    [Fact]
++    public async Task SearchSongs_WithUrlQuery_ResolvesTheLinkedVideo()
++    {
++        var handler = new TidalStubHandler().Respond("/youtubei/v1/next", NextPage);
++
++        var songs = await Metadata(handler).SearchSongsAsync("https%3A%2F%2Fyoutu.be%2Ffa5IWHDbftI", 20);
++
++        var song = Assert.Single(songs);
++        Assert.Equal("fa5IWHDbftI", song.ExternalId);
++    }
+ }
+diff --git a/octo-fiesta/Services/YouTubeMusic/YouTubeMusicMetadataService.cs b/octo-fiesta/Services/YouTubeMusic/YouTubeMusicMetadataService.cs
+index cb5b644..43fdba4 100644
+--- a/octo-fiesta/Services/YouTubeMusic/YouTubeMusicMetadataService.cs
++++ b/octo-fiesta/Services/YouTubeMusic/YouTubeMusicMetadataService.cs
+@@ -1,4 +1,5 @@
+ using System.Text.Json.Nodes;
++using System.Text.RegularExpressions;
+ using Microsoft.Extensions.Options;
+ using octo_fiesta.Models.Domain;
+ using octo_fiesta.Models.Search;
+@@ -33,9 +34,59 @@ public class YouTubeMusicMetadataService : IMusicMetadataService
+         _subsonicSettings = subsonicSettings.Value;
+     }
+ 
++    // A bare 11-char video id or a YouTube link (watch?v=, youtu.be/, /shorts/),
++    // optionally URL-encoded by the caller. Catalog search never surfaces such
++    // videos, but the player resolves them, so they answer as a single song.
++    private static readonly Regex VideoIdPattern =
++        new(@"(?:watchv=|youtube/|/shorts/|=)?([A-Za-z0-9_-]{11})(?:\?|&|$)",
++            RegexOptions.Compiled);
++
++    internal static bool IsVideoLinkOrId(string query)
++    {
++        var decoded = Uri.UnescapeDataString(query).Trim();
++        if (decoded.Contains("youtube.com") || decoded.Contains("youtu.be"))
++        {
++            return VideoIdPattern.IsMatch(decoded);
++        }
++        return decoded.Length == 11 && VideoIdPattern.IsMatch(decoded);
++    }
++
++    internal static string ExtractVideoId(string query)
++    {
++        var decoded = Uri.UnescapeDataString(query).Trim();
++        return VideoIdPattern.Match(decoded).Groups[1].Value;
++    }
++
+     public async Task<List<Song>> SearchSongsAsync(string query, int limit = 20)
+-        => SearchItems(await _client.SearchAsync(query, SongsFilter), YouTubeMusicParser.ParseListSong)
++    {
++        if (IsVideoLinkOrId(query))
++        {
++            return await SearchByVideoLink(query, limit);
++        }
++        return SearchItems(await _client.SearchAsync(query, SongsFilter), YouTubeMusicParser.ParseListSong)
+             .Where(ShouldIncludeSong).Take(limit).ToList();
++    }
++
++    /// <summary>
++    /// A YouTube link or bare video id as the search query: resolve the video
++    /// with the player (NextAsync) and return it as one song. Videos outside
++    /// the YT Music catalog are invisible to catalog search but download and
++    /// play exactly like catalog tracks. Falls back to the normal catalog
++    /// search when the id does not resolve, so a false-positive 11-char query
++    /// never yields an empty result.
++    /// </summary>
++    private async Task<List<Song>> SearchByVideoLink(string query, int limit)
++    {
++        var videoId = ExtractVideoId(query);
++        var song = YouTubeMusicParser.ParsePanelSongs(await _client.NextAsync(videoId, null))
++            .FirstOrDefault(s => s.ExternalId == videoId);
++        if (song == null)
++        {
++            return SearchItems(await _client.SearchAsync(query, SongsFilter), YouTubeMusicParser.ParseListSong)
++                .Where(ShouldIncludeSong).Take(limit).ToList();
++        }
++        return [song];
++    }
+ 
+     public async Task<List<Album>> SearchAlbumsAsync(string query, int limit = 20)
+         => SearchItems(await _client.SearchAsync(query, AlbumsFilter), YouTubeMusicParser.ParseSearchAlbum).Take(limit).ToList();
+-- 
+2.98.0
+
