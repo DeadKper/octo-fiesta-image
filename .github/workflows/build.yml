@@ -7,21 +7,11 @@ on:
 
 env:
   UPSTREAM_REPO: https://github.com/V1ck3s/octo-fiesta.git
+  IMAGE: ghcr.io/deadkper/octo-fiesta
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - image: ghcr.io/deadkper/octo-fiesta-yturl
-            patches: yturl-search.patch replaygain.patch dockerfile-ffmpeg.patch
-            version_prefix: yturl
-            needs_ffmpeg: true
-          - image: ghcr.io/deadkper/octo-fiesta-dz
-            patches: replaygain.patch dockerfile-ffmpeg.patch
-            version_prefix: rg
-            needs_ffmpeg: true
     permissions:
       contents: read
       packages: write
@@ -34,7 +24,7 @@ jobs:
         run: |
           git clone --depth 1 "$UPSTREAM_REPO" src
           cd src
-          for p in ${{ matrix.patches }}; do
+          for p in yturl-search.patch replaygain.patch dockerfile-ffmpeg.patch; do
             if git apply --check ../"$p"; then
               git apply ../"$p"
             else
@@ -51,11 +41,10 @@ jobs:
           grep -q "Failed:     0" test.log || { echo "::error::Test suite not green"; exit 1; }
 
       - name: Ensure ffmpeg present (ReplayGain measurement shells out to it)
-        if: ${{ matrix.needs_ffmpeg }}
         run: |
           cd src
           if ! grep -qiE "ffmpeg" Dockerfile; then
-            echo "::error::Runtime image has no ffmpeg — ReplayGainTagger needs it at download time. Add an apt layer to the Dockerfile or disable needs_ffmpeg."
+            echo "::error::Runtime image has no ffmpeg — ReplayGainTagger needs it at download time. Add an apt layer to the Dockerfile."
             exit 1
           fi
 
@@ -66,21 +55,21 @@ jobs:
         run: |
           cd src
           TAG="$(date +%Y%m%d)"
-          VERSION="0.12.0-${{ matrix.version_prefix }}.${TAG}"
+          VERSION="0.12.0-fork.${TAG}"
           docker build --build-arg VERSION="$VERSION" \
-            -t "${{ matrix.image }}:$TAG" -t "${{ matrix.image }}:latest" .
-          docker push "${{ matrix.image }}:$TAG"
-          docker push "${{ matrix.image }}:latest"
+            -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:latest"
           # record the digest so compose can pin it exactly
-          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${{ matrix.image }}:$TAG" | cut -d@ -f2)
-          echo "${{ matrix.image }} $TAG digest: $DIGEST"
-          echo "$DIGEST" > digest-${{ matrix.version_prefix }}.txt
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$TAG" | cut -d@ -f2)
+          echo "$IMAGE $TAG digest: $DIGEST"
+          echo "$DIGEST" > digest.txt
 
       - name: Commit digest record
         run: |
           git config user.name "octo-fiesta-bot"
           git config user.email "missaga@proton.me"
-          git add digest-*.txt 2>/dev/null || true
+          git add digest.txt
           git diff --quiet && git diff --staged --quiet && echo "no digest change" && exit 0
           git commit -m "digest for build $(date +%Y%m%d)" || exit 0
           git pull --rebase || true
