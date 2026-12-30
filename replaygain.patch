@@ -42,10 +42,10 @@ index 0000000..ac4163d
 +}
 diff --git a/octo-fiesta.Tests/ReplayGainTaggerTests.cs b/octo-fiesta.Tests/ReplayGainTaggerTests.cs
 new file mode 100644
-index 0000000..263039f
+index 0000000..69d50e4
 --- /dev/null
 +++ b/octo-fiesta.Tests/ReplayGainTaggerTests.cs
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,102 @@
 +using System.Text.RegularExpressions;
 +using octo_fiesta.Services.Common;
 +
@@ -76,6 +76,55 @@ index 0000000..263039f
 +        var integrated = -12.4;
 +        var gain = Math.Round(-18.0 - integrated, 2);
 +        Assert.Equal(-5.6, gain);
++    }
++}
++
++public class ReplayGainTaggerFlacTests
++{
++    [Fact]
++    public void TagFile_Flac_WritesXiphComments_NotId3Txxx()
++    {
++        var path = Path.Combine(Path.GetTempPath(), $"rg-test-{Guid.NewGuid():N}.flac");
++        try
++        {
++            var psi = new System.Diagnostics.ProcessStartInfo
++            {
++                FileName = "ffmpeg",
++                Arguments = $"-nostats -hide_banner -f lavfi -i \"sine=frequency=440:duration=1\" -q:a 5 -y \"{path}\"",
++                RedirectStandardError = true,
++                UseShellExecute = false,
++            };
++            using var p = System.Diagnostics.Process.Start(psi)!;
++            p.StandardError.ReadToEnd();
++            p.WaitForExit(60_000);
++            Assert.True(File.Exists(path), "fixture flac must exist");
++
++            ReplayGainTagger.TagFile(path, new XunitLogger());
++
++            using var file = TagLib.File.Create(path);
++            var xiph = file.GetTag(TagLib.TagTypes.Xiph) as TagLib.Ogg.XiphComment;
++            Assert.NotNull(xiph);
++            var gain = xiph!.GetField("REPLAYGAIN_TRACK_GAIN");
++            var peak = xiph.GetField("REPLAYGAIN_TRACK_PEAK");
++            Assert.NotEmpty(gain);
++            Assert.Matches("^[+-]?[0-9]+(\\.[0-9]+)? dB$", gain[0]);
++            Assert.NotEmpty(peak);
++            // the ID3 block is the bug: UTF-16 TXXX frames nothing downstream reads
++            var id3 = file.GetTag(TagLib.TagTypes.Id3v2) as TagLib.Id3v2.Tag;
++            Assert.Null(id3);
++        }
++        finally
++        {
++            File.Delete(path);
++        }
++    }
++
++    private sealed class XunitLogger : Microsoft.Extensions.Logging.ILogger
++    {
++        public IDisposable? BeginScope<TState>(TState state) => null;
++        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => false;
++        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId,
++            TState state, Exception? exception, Func<TState, Exception?, string> formatter) { }
 +    }
 +}
 +
@@ -154,10 +203,10 @@ index 8d285ce..67b46fc 100644
              // so tag scanners don't report 0:00. Done last so it survives the metadata write.
 diff --git a/octo-fiesta/Services/Common/ReplayGainTagger.cs b/octo-fiesta/Services/Common/ReplayGainTagger.cs
 new file mode 100644
-index 0000000..7352a1c
+index 0000000..9eb7a4d
 --- /dev/null
 +++ b/octo-fiesta/Services/Common/ReplayGainTagger.cs
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,221 @@
 +using System.Diagnostics;
 +using System.Text.RegularExpressions;
 +using Microsoft.Extensions.Logging;
@@ -271,7 +320,18 @@ index 0000000..7352a1c
 +            var peakText = peakLinear.ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture);
 +
 +            using var tagFile = TagLib.File.Create(filePath);
-+            switch (tagFile)
++            if (tagFile is TagLib.Flac.File flac)
++            {
++                // FLAC carries ReplayGain in VORBIS_COMMENT (what metaflac, navidrome's
++                // taglib and ExoPlayer's VorbisComment metadata all read) — not in an
++                // ID3v2 TXXX block, which nothing reads inside a FLAC.
++                if (flac.GetTag(TagLib.TagTypes.Xiph, create: true) is TagLib.Ogg.XiphComment comments)
++                {
++                    comments.SetField("REPLAYGAIN_TRACK_GAIN", gainText);
++                    comments.SetField("REPLAYGAIN_TRACK_PEAK", peakText);
++                }
++            }
++            else switch (tagFile)
 +            {
 +                case TagLib.Mpeg4.File mpeg4:
 +                    WriteAppleFreeform(mpeg4, "replaygain_track_gain", gainText);
