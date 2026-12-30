@@ -37,6 +37,8 @@ jobs:
       - name: Test (full suite must pass before publishing)
         run: |
           cd src
+          # the flac tagger test builds its fixture with ffmpeg
+          sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq ffmpeg >/dev/null
           dotnet test octo-fiesta.Tests/octo-fiesta.Tests.csproj -c Release 2>&1 | tee test.log
           grep -q "Failed:     0" test.log || { echo "::error::Test suite not green"; exit 1; }
 
