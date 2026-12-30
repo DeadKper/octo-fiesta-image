@@ -24,7 +24,7 @@ jobs:
         run: |
           git clone --depth 1 "$UPSTREAM_REPO" src
           cd src
-          for p in yturl-search.patch replaygain.patch dockerfile-ffmpeg.patch; do
+          for p in yturl-search.patch replaygain.patch dockerfile-ffmpeg.patch yt-direct.patch; do
             if git apply --check ../"$p"; then
               git apply ../"$p"
             else
@@ -63,7 +63,8 @@ jobs:
           # record the digest so compose can pin it exactly
           DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$TAG" | cut -d@ -f2)
           echo "$IMAGE $TAG digest: $DIGEST"
-          echo "$DIGEST" > digest.txt
+          # write at repo root: the later commit step runs here, not in src/ (handoff #4)
+          echo "$DIGEST" > "$GITHUB_WORKSPACE/digest.txt"
 
       - name: Commit digest record
         run: |
