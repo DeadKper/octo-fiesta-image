@@ -11,8 +11,6 @@ any videoId — see `yturl-search.patch`).
 - `yturl-search.patch` — the entire delta against upstream (2 files, ~108 lines)
 - `replaygain.patch` — ReplayGain 2.0 tagging on download (new ReplayGainTagger + 1 call site)
 - `dockerfile-ffmpeg.patch` — apt layer: ReplayGainTagger shells out to ffmpeg
-- `yt-direct.patch` — pinned (star/playlist-add) YouTubeMusic downloads land in a `direct/` subtree
-  (new YtDirectStorage + 2 wiring hooks in BaseDownloadService); stream downloads stay reapable cache
 - `.github/workflows/build.yml` — daily + manual:
   1. clone upstream fresh
   2. `git apply yturl-search.patch` — **on failure the workflow fails loudly
