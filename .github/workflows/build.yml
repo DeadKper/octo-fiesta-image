@@ -24,7 +24,7 @@ jobs:
         run: |
           git clone --depth 1 "$UPSTREAM_REPO" src
           cd src
-          for p in yturl-search.patch replaygain.patch dockerfile-ffmpeg.patch yt-direct.patch; do
+          for p in yturl-search.patch replaygain.patch dockerfile-ffmpeg.patch; do
             if git apply --check ../"$p"; then
               git apply ../"$p"
             else
