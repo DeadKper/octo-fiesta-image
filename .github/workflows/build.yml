@@ -110,6 +110,8 @@ jobs:
           echo "$IMAGE $TAG digest: $DIGEST"
           # write at repo root: the later commit step runs here, not in src/ (handoff #4)
           echo "$DIGEST" > "$GITHUB_WORKSPACE/digest.txt"
+        env:
+          REF_TAG: ${{ inputs.ref != '' && inputs.ref || '' }}
 
       - name: Commit digest record
         run: |
