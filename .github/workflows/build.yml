@@ -12,6 +12,12 @@ on:
         description: "This repo's commit whose patch set to build (optional)"
         required: false
         type: string
+      # When ref is given, upstream must be pinned too — patches are diffs
+      # against a specific upstream state and won't apply to upstream HEAD.
+      upstream_ref:
+        description: "Upstream V1ck3s/octo-fiesta commit the patches target (required with ref)"
+        required: false
+        type: string
 
 env:
   UPSTREAM_REPO: https://github.com/V1ck3s/octo-fiesta.git
@@ -33,8 +39,15 @@ jobs:
 
       - name: Clone upstream and apply patches
         id: apply
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref != '' && inputs.upstream_ref || '' }}
         run: |
-          git clone --depth 1 "$UPSTREAM_REPO" src
+          if [ -n "$UPSTREAM_REF" ]; then
+            git clone "$UPSTREAM_REPO" src
+            git -C src checkout "$UPSTREAM_REF"
+          else
+            git clone --depth 1 "$UPSTREAM_REPO" src
+          fi
           cd src
           for p in yturl-search.patch replaygain.patch dockerfile-ffmpeg.patch; do
             if git apply --check ../"$p"; then
