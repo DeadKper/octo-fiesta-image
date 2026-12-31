@@ -49,7 +49,16 @@ jobs:
             git clone --depth 1 "$UPSTREAM_REPO" src
           fi
           cd src
-          for p in yturl-search.patch replaygain.patch dockerfile-ffmpeg.patch; do
+          # Patch set comes from the CHECKED-OUT ref, not current main: a
+          # historical ref carries its own (possibly different) patch list.
+          # Order matters where patches touch the same files.
+          if [ -f ../patch-list.txt ]; then
+            PATCH_SET=$(cat ../patch-list.txt)
+          else
+            PATCH_SET=$(ls ../ | grep '\.patch$' | sort)
+          fi
+          echo "Patch set: $PATCH_SET"
+          for p in $PATCH_SET; do
             if git apply --check ../"$p"; then
               git apply ../"$p"
             else
