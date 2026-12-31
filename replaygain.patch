@@ -149,15 +149,15 @@ index 0000000..69d50e4
 +    }
 +}
 diff --git a/octo-fiesta/Controllers/SubSonicController.cs b/octo-fiesta/Controllers/SubSonicController.cs
-index 5089d94..1bead17 100644
+index 0540c0d..6139115 100644
 --- a/octo-fiesta/Controllers/SubSonicController.cs
 +++ b/octo-fiesta/Controllers/SubSonicController.cs
-@@ -181,6 +181,19 @@ public partial class SubsonicController : ControllerBase
- 
-         var subsonicResult = await subsonicTask;
-         var externalResult = await externalTask;
+@@ -199,6 +199,19 @@ public partial class SubsonicController : ControllerBase
+             Albums = albumLimit > 0 ? found.Albums : [],
+             Artists = artistLimit > 0 ? found.Artists : []
+         };
 +
-+                // Songs already downloaded carry ReplayGain 2.0 tags; surface them so clients
++        // Songs already downloaded carry ReplayGain 2.0 tags; surface them so clients
 +        // (Feishin et al.) can normalize playback without re-fetching the file.
 +        foreach (var song in externalResult.Songs)
 +        {
@@ -429,10 +429,10 @@ index 0000000..9eb7a4d
 +    }
 +}
 diff --git a/octo-fiesta/Services/Subsonic/SubsonicResponseBuilder.cs b/octo-fiesta/Services/Subsonic/SubsonicResponseBuilder.cs
-index 3539172..157fcc0 100644
+index eefaad9..e472502 100644
 --- a/octo-fiesta/Services/Subsonic/SubsonicResponseBuilder.cs
 +++ b/octo-fiesta/Services/Subsonic/SubsonicResponseBuilder.cs
-@@ -570,6 +570,15 @@ public class SubsonicResponseBuilder
+@@ -573,6 +573,15 @@ public class SubsonicResponseBuilder
              ["displayComposer"] = ""
          };
  
